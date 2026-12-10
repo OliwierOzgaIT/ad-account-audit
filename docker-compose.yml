@@ -1,0 +1,23 @@
+services:
+  dc:
+    build: ./dc
+    container_name: dc01
+    hostname: dc01
+    environment:
+      REALM: CORP.EXAMPLE.COM
+      DOMAIN: CORP
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD}
+    # Samba needs this to store Windows permissions (ACLs) on the sysvol share
+    cap_add:
+      - SYS_ADMIN
+    ports:
+      # only on this computer, not on the network
+      - "127.0.0.1:389:389"
+      - "127.0.0.1:636:636"
+    volumes:
+      - samba_data:/var/lib/samba
+      - samba_conf:/etc/samba
+
+volumes:
+  samba_data:
+  samba_conf:
