@@ -35,15 +35,15 @@ Never logged in            3
 No logon for 90+ days      3
 Password never expires     3
 Disabled                   2
-Locked                     2
+Locked                     1
 
 Check                  User          Name                Department Detail
 -----                  ----          ----                ---------- ------
 Admin group member     jzajac        Jakub Zając         IT         Domain Admins
 Admin group member     svc_backup                                   Domain Admins
 Disabled               swalczak      Szymon Walczak      Warehouse  still in OU Warehouse
-Locked                 kzielinska    Katarzyna Zielińska Sales      locked at 00:23 until 00:53
-No logon for 90+ days  dbaran        Dorota Baran        Warehouse  last logon 2026-07-26 (132 days ago)
+Locked                 kzielinska    Katarzyna Zielińska Sales      locked at 18:38 until 19:08
+No logon for 90+ days  dbaran        Dorota Baran        Warehouse  last logon 2026-08-19 (121 days ago)
 Password never expires svc_backup
 ...
 ```
@@ -59,22 +59,42 @@ You need Docker with Compose.
 ```bash
 git clone https://github.com/OliwierOzgaIT/ad-account-audit.git
 cd ad-account-audit
-cp .env.example .env      # set an admin password: at least 8 characters with upper case, lower case and a digit
+```
+
+Make a `.env` file with a random password for the domain Administrator. The command does not print the password. In Git Bash or on Linux:
+
+```bash
+echo "ADMIN_PASSWORD=Lab-$(openssl rand -hex 16)" > .env
+```
+
+In PowerShell:
+
+```powershell
+$b = New-Object byte[] 16; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b)
+"ADMIN_PASSWORD=Lab-" + (($b | ForEach-Object { $_.ToString('x2') }) -join '') | Set-Content .env -Encoding ascii
+```
+
+The random part is hex, so it has only lower case letters and digits. `Lab-` adds an upper case letter and a symbol, because Samba wants three kinds of characters in a password. The password is set only when the domain is created. If you make a new `.env` later, start again with `docker compose down -v`.
+
+Start the domain controller:
+
+```bash
 docker compose up -d --build
 docker compose logs -f dc  # wait for "Test data ready", about a minute
 ```
 
-This creates the domain `CORP.EXAMPLE.COM` with OUs for 5 departments and the users from `dc/users.csv`. LDAP is published only on `localhost`, port 389.
+This creates the domain `CORP.EXAMPLE.COM` with OUs for 5 departments and the users from `dc/users.csv`. LDAP (port 389) and LDAPS (port 636) are published only on `127.0.0.1`, not on the network.
 
 ### 2. Run the audit
 
-In Windows PowerShell:
+In Windows PowerShell, in the repo folder. The first line reads the Administrator password from `.env` without printing it:
 
 ```powershell
-.\Get-AdAccountAudit.ps1 -Credential (Get-Credential CORP\administrator)
+$pass = ConvertTo-SecureString (Get-Content .env -Raw | ConvertFrom-StringData).ADMIN_PASSWORD -AsPlainText -Force
+.\Get-AdAccountAudit.ps1 -Credential (New-Object System.Management.Automation.PSCredential('CORP\administrator', $pass))
 ```
 
-Against a real domain, change the server and base DN:
+Against a real domain, change the server and base DN. Without `-Credential` the script asks for a login:
 
 ```powershell
 .\Get-AdAccountAudit.ps1 -Server dc01.company.local -BaseDN "DC=company,DC=local" -StaleDays 60
@@ -99,11 +119,28 @@ Then run the audit again.
 
 `dc/seed.sh` runs once, when the domain is created. Besides the normal users it:
 
+- gives all test users one random password, which is not printed or saved anywhere, because nobody needs it after the script
 - disables 2 accounts (`swalczak`, `lpawlak`) and leaves them in their department OUs
 - sets "password never expires" on 2 IT users and on a `svc_backup` service account
 - adds 2 IT users and `svc_backup` to Domain Admins
 - logs in once as most users, so they get a last logon date
 - moves the last logon date back by 100 to 180 days for 3 users with `ldbmodify`, because a fresh lab has no old logins
+
+## Security choices
+
+This is a home lab, not a certified or audited system. I used CIS Controls v8.1, NIST CSF 2.0 and ISO/IEC 27001:2022 (Annex A) as a checklist, starting with basic cyber hygiene (CIS IG1). In NIST terms this lab is about Protect.
+
+| What I did | Why this way | Based on |
+|---|---|---|
+| A command writes a random 36 character Administrator password to `.env` and does not print it. The test users get a random password at the first start, which is never printed or saved | Before, the test user password was written in `seed.sh` and `.env.example` had a ready admin password, so every copy of the lab had the same passwords and anyone who read the repo knew them | CIS 5.2, NIST PR.AA-01, ISO A.5.17 |
+| LDAP and LDAPS are published only on `127.0.0.1` | A domain controller open on every network card would let other devices on the network try passwords against it | CIS 12.2, NIST PR.IR-01, ISO A.8.22 |
+| Failed logins (wrong password, locked account) are written to `docker compose logs dc` | With the default log level Samba does not log them, so nobody would see password guessing until accounts start getting locked | CIS 8.2, NIST PR.PS-04, ISO A.8.15 |
+| The audit lists accounts with no logon for 90+ days, accounts never used, disabled accounts left in department OUs and direct members of admin groups | Forgotten accounts are easy to misuse because nobody notices when they log in, and the list of admins should be short and known | CIS 5.1, CIS 5.3, ISO A.5.16 |
+| The image is `ubuntu:24.04` (LTS, supported until May 2029), and Samba comes from Ubuntu's security updates when the image is built | An end of life base would keep known holes in Samba, and the domain controller is the most important server in a domain | CIS 2.2, NIST PR.PS-02, ISO A.8.8 |
+
+The container keeps one extra Linux capability, `SYS_ADMIN`. When `samba-tool domain provision` creates the domain, it saves Windows permissions for the sysvol share in the `security.NTACL` attribute of the files, and Linux lets only processes with `SYS_ADMIN` write attributes in the `security` namespace. Without it, creating the domain fails.
+
+**Not covered here:** a separate read-only account for the audit (the lab uses the domain Administrator from `.env`), LDAPS in the script (it talks plain LDAP on port 389, so against a real domain controller the results cross the network without TLS), backups of the domain (it is test data, and `docker compose down -v` with `up` builds it again), running the container without `SYS_ADMIN`.
 
 ## Problems I ran into
 
