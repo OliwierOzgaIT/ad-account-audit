@@ -1,13 +1,15 @@
 services:
   dc:
     build: ./dc
-    container_name: dc01
     hostname: dc01
     environment:
       REALM: CORP.EXAMPLE.COM
       DOMAIN: CORP
-      ADMIN_PASSWORD: ${ADMIN_PASSWORD}
-    # Samba needs this to store Windows permissions (ACLs) on the sysvol share
+      # stops with an error if .env is missing or the password is empty
+      ADMIN_PASSWORD: "${ADMIN_PASSWORD:?make .env first, see Run it in README}"
+    # Samba needs this when it creates the domain: it stores Windows permissions (ACLs)
+    # for the sysvol share in the security.NTACL attribute, and Linux lets only
+    # processes with SYS_ADMIN write attributes in the "security" namespace
     cap_add:
       - SYS_ADMIN
     ports:

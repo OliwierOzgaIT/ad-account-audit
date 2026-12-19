@@ -3,7 +3,10 @@
 set -e
 
 BASE=$(ldbsearch -H /var/lib/samba/private/sam.ldb -s base -b "" defaultNamingContext | awk '/^defaultNamingContext/ {print $2}')
-USER_PASSWORD="Welcome-2026!"
+# One random password for the test users, made on the first start and never printed or saved.
+# Hex has only lower case letters and digits, so "Lab-" adds an upper case letter and a symbol,
+# because Samba wants three kinds of characters in a password.
+USER_PASSWORD="Lab-$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
 
 # Lock an account after 5 wrong passwords, for 30 minutes
 samba-tool domain passwordsettings set --account-lockout-threshold=5 --account-lockout-duration=30 --reset-account-lockout-after=30

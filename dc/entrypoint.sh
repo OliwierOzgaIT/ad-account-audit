@@ -15,8 +15,9 @@ if [ ! -f /var/lib/samba/private/sam.ldb ]; then
     FIRST_RUN=1
 fi
 
-# samba runs in the foreground (-i), so start it in the background of this script
-samba -i --debug-stdout &
+# samba runs in the foreground (-i), so start it in the background of this script.
+# auth_audit:2 writes every failed login (wrong password, locked account) to the container log.
+samba -i --debug-stdout --option="log level = 0 auth_audit:2" &
 SAMBA_PID=$!
 
 if [ -n "$FIRST_RUN" ]; then
